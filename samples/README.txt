@@ -1,6 +1,17 @@
 SAMPLE RECEIPTS FOR OCR TESTING
 ================================
-Drop 5-10 real receipt photos here (.jpg / .png).
+
+synthetic/   Generated test receipts (clean, blurred, faded, tilted, shadow...).
+             Try them in the app: Bill step -> "Choose photo".
+             Made by: npm run ocr:compare --prefix server -- --save
+
+Your own photos: drop real receipt photos (.jpg / .png) straight into this
+folder. They are NOT committed to git (see .gitignore), because receipts can
+show names, phone numbers and card digits.
+
+Then run:  npm run ocr:compare --prefix server
+It shows, for each photo, what OCR + the parser found, with and without the
+image clean-up step.
 
 Try to cover a mix:
   [ ] Restaurant bill with CGST + SGST
@@ -12,7 +23,6 @@ Try to cover a mix:
   [ ] Photo taken at an angle
   [ ] Bill with a discount line
 
-Suggested names: 01-restaurant-gst.jpg, 02-cafe.jpg, 03-crumpled.jpg ...
-
-Later (Phase 5) we will save the OCR text and the expected items for each
-image here, so we can test the parser against them.
+When a photo is read wrongly: save its OCR text (shown under "What the app
+read") as a new case in server/test/fixtures/receipts.js with the right
+answer, then improve the parser until that test passes.

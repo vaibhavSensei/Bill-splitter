@@ -214,99 +214,156 @@ PHASE 3: BASIC FRONTEND (manual entry first)
 =====================================================================
 PHASE 4: OCR - READING THE RECEIPT
 =====================================================================
-[ ] Step 4.1  Image upload
-      - Frontend: a "Scan receipt" button (camera on a phone, file
-        picker on a laptop)
-        <input type="file" accept="image/*" capture="environment">
-      - Backend: POST /api/receipt/upload using multer, with a size
-        limit
-      DONE WHEN: the server receives and saves the image.
+[x] Step 4.1  Image upload
+      - Bill step: "Take photo" (capture=environment) / "Choose photo"
+        (client/src/components/ScanCard.jsx); a big photo is shrunk on
+        the phone to 2000px before upload (lib/image.js)
+      - POST /api/receipts/scan (multer, 10 MB limit, images only, 10 scans
+        per minute per IP). CHANGED: the photo is kept in memory and NEVER
+        saved to disk (receipts can contain personal info)
+      DONE WHEN: the server receives the image.
 
-[ ] Step 4.2  Raw OCR
-      - Run Tesseract.js on the image and return the raw text
-      - Show the raw text on screen (to help us debug)
+[x] Step 4.2  Raw OCR   (server/src/receipt/ocr.js)
+      - Tesseract.js, one shared worker (warmed up at server start), scans
+        queued one at a time; PSM 4 (single column), keeps column spacing
+      - The 5 MB English model is downloaded once into server/.cache/
+      - "What the app read" view: every line with its label
       DONE WHEN: we can see the text from our sample receipts.
 
-[ ] Step 4.3  Clean up the image before OCR (big accuracy boost)
-      - With sharp: grayscale, resize, sharpen, raise contrast,
-        threshold
-      - Compare the OCR results before and after on the samples/ images
+[x] Step 4.3  Clean up the image before OCR   (server/src/receipt/preprocess.js)
+      - sharp: EXIF rotate, grayscale, resize to 1200-2000px, SHADOW REMOVAL
+        (divide by a heavily blurred copy), normalise, sharpen
+      - CHANGED: no fixed threshold (it ruins photos with shadows; Tesseract
+        thresholds better itself)
+      - npm run ocr:compare --prefix server: raw vs preprocessed on 13
+        generated variants (+ your photos in samples/):
+          shadow+faded+blur 0/5 -> 5/5 items, tiny 2/5 -> 5/5, shadow 4/5 -> 5/5
+      - NOTE: there are no real photos yet, so it's tested on GENERATED images only
       DONE WHEN: OCR on blurry or dim receipts is clearly better.
 
 =====================================================================
 PHASE 5: PARSING MESSY RECEIPTS (the hardest part, the interview star)
 =====================================================================
-[ ] Step 5.1  Split the text into lines and sort each one
+  ALL OF PHASE 5 -> server/src/receipt/parseReceipt.js
+  Tests: server/test/parseReceipt.test.js + test/fixtures/receipts.js
+  (6 receipt texts written by hand to look like real ones) + test/ocr/
+  (real OCR on generated images: npm run test:ocr)
+
+[x] Step 5.1  Split the text into lines and sort each one
       Line types: ITEM, SUBTOTAL, TAX (CGST/SGST/GST/VAT), SERVICE
       CHARGE, DISCOUNT, TOTAL, IGNORE (address, GSTIN, phone, date,
       "Thank you")
       DONE WHEN: each line gets a label.
 
-[ ] Step 5.2  Pull out item lines
+[x] Step 5.2  Pull out item lines
       - Regex for "name ... qty ... price" patterns
       - Handle: prices with no decimals, Rs and the rupee sign, commas
         (1,250.00), "2 x 120", prices that end up on the next line
       - Fix common OCR mix-ups in numbers (O->0, l->1, S->5, B->8)
       DONE WHEN: items are pulled out of most of our sample receipts.
 
-[ ] Step 5.3  Pull out tax, service charge, discount and total
-      - CGST + SGST added together, percentage or fixed amount
+[x] Step 5.3  Pull out tax, service charge, discount and total
+      - CGST and SGST stay as separate charges; the % in a label is not an amount
+      - A plain "Total" followed by taxes = subtotal; the GST summary table
+        under the total is ignored (not counted twice); round off (+/-)
       DONE WHEN: these fields fill in automatically.
 
-[ ] Step 5.4  Check that the numbers add up
+[x] Step 5.4  Check that the numbers add up
+      - Off by less than Rs 1 with no round-off line -> adds "Round off" + a note
       - Does the sum of the items plus taxes equal the printed total?
       - If not -> show a warning, "Totals don't match, please check the
         items" and highlight the lines that look wrong
       DONE WHEN: mistakes get flagged instead of silently giving wrong
       amounts.
 
-[ ] Step 5.5  Review screen
+[x] Step 5.5  Review screen
       - The parsed items go into the editable bill screen from Step 3.2
       - The user fixes any mistakes, then goes on to the claim screen
       DONE WHEN: photo -> parsed items -> edit -> claim -> pay works
       from start to finish.
 
-[ ] Step 5.6  Parser tests
+[x] Step 5.6  Parser tests
       - Save the OCR text from each sample as a fixture and test the
         parser against the expected items
+      - STILL TO DO (you): real photos -> add their text as fixtures
       DONE WHEN: the tests show the parser's accuracy on our samples.
 
 =====================================================================
 PHASE 6: POLISH
 =====================================================================
-[ ] Step 6.1  Loading states, error messages, empty states
-[ ] Step 6.2  Mobile layout (most people will use a phone)
-[ ] Step 6.3  Save the bill in localStorage so a refresh doesn't lose it
-[ ] Step 6.4  Settings: tip split equally or in proportion; unclaimed
-              items split among everyone or flagged
-[ ] Step 6.5  Input checks on the server (e.g. zod), security basics
-              (file type and size limits, deleting uploads afterwards)
+[x] Step 6.1  Loading states, error messages, empty states
+[x] Step 6.2  Mobile layout (most people will use a phone)
+[x] Step 6.3  Save the bill in localStorage so a refresh doesn't lose it
+              (loadDraft/saveDraft in billReducer.js; cleared by "Start
+              over" and after creating a group link)
+[x] Step 6.4  Settings: tip split equally or in proportion (shown when the
+              bill has a tip). Unclaimed items: split among everyone, with
+              a warning (the server's "error" option is not shown in the UI)
+[x] Step 6.5  Security basics: helmet (CSP allows data: QR codes and ws:),
+              rate limits (API 600/min, creating bills 30/10min, scans
+              10/min; off in tests), upload type/size checks, photos only
+              in memory, shared bills auto-deleted after 30 days (TTL index),
+              trust proxy for hosting. Validation: hand-written checks +
+              Mongoose schema (no zod)
 
 =====================================================================
-PHASE 7: THE "GROUP CHAT" PART (stretch goal)
+PHASE 7: THE "GROUP CHAT" PART   (DONE EARLY, right after Phase 3)
+  Problem: the app was "one-sided", with one person doing everything.
+  Now: the creator shares a link, and everyone ticks their own items from
+  their own phone.
 =====================================================================
-[ ] Step 7.1  Shareable bill link
-      - The bill is already saved in MongoDB; give it a short share ID
-      - Share it, e.g. /bill/abc123, to the WhatsApp group
-[ ] Step 7.2  Friends claim their own items
-      - Each friend opens the link, picks their name and taps their
-        items
-      - Live updates with Socket.io so everyone sees the claims
-[ ] Step 7.3  Track payments
-      - Each person marks "Paid"; the payer sees who still owes money
-[ ] Step 7.4  (Optional) Paste the group chat text
+[x] Step 7.1  Shareable bill link   (server/src/routes/bills.routes.js)
+      - People step -> "Create group link" -> POST /api/bills
+        -> returns { shareId, adminToken } -> opens /b/<shareId>
+      - shareId = 8 random bytes (11 characters, can't be guessed)
+      - The creator's browser keeps an adminToken; the server only stores
+        its SHA-256 hash and checks it in constant time
+      - The creator gets: a share link + QR code ("scan to join"), a
+        WhatsApp button, who paid, the UPI ID, lock items, remove people
+[x] Step 7.2  Friends claim their own items   (client/src/shared/)
+      - Open the link -> "Who are you?" (pick a name or join) -> remembered
+        in localStorage
+      - Claims use MongoDB atomic $addToSet / $pull (arrayFilters), so two
+        people tapping at the same moment don't overwrite each other
+        (there's a test with 3 people at once)
+      - Live: Socket.io room per bill; the server broadcasts 'bill:updated'
+        after every change; after a reconnect the client loads the bill
+        again (client/src/lib/useLiveBill.js)
+[x] Step 7.3  Track payments
+      - "I've paid" button; the group list shows Paid / Pending plus a
+        progress bar of how much has been paid back
+      - The AMOUNT paid is stored (people[].paidPaise), not just yes/no.
+        The server works out the amount (the current share); the client
+        never sends one.
+        If the share changes after paying:
+          went up   -> "Owes Rs X more" + a UPI link for just the difference
+          went down -> "Gets Rs X back"; the payer/organiser taps "Refunded"
+        Status: pay | settled | refund | payee | nothing-to-pay | no-upi-id
+      - Lock: once locked, nobody can join or change claims, but they can
+        still mark themselves as paid
+      - Tests: server 88 passing (26 for group mode, using a separate test database),
+        client 34 passing; two-phone test through the Vite proxy passed
+      - Phones on the same Wi-Fi: client "npm run dev:lan" (vite --host)
+[x] Step 7.4  (Optional) Paste the group chat text
       - e.g. "I had the paneer and 2 cokes" -> match it to items
-        (fuzzy text matching, or an LLM later)
+      - client/src/lib/matchItems.js: plurals, 1-letter typos ("panner"),
+        short forms, Hinglish filler words ("maine ... liya"). A word found in
+        only one item ticks it; a shared word ("naan") only suggests.
+      - Group page: "Or type what you had..." -> check the list -> "Tick N items"
 
 =====================================================================
 PHASE 8: DEPLOY AND SHOWCASE
 =====================================================================
-[ ] Step 8.1  Deploy the frontend (Vercel or Netlify) and the backend
-              (Render or Railway)
-[ ] Step 8.2  README: the problem, a demo GIF, an architecture diagram,
-              how the fair split works, how the parser works, known
-              limits
-[ ] Step 8.3  Interview prep: be ready to explain
+[~] Step 8.1  Deploy. CHANGED: ONE service (Express also serves the built
+              React app), simpler than Vercel + Render, and no CORS
+              - Ready: render.yaml, root package.json (npm run build / npm start),
+                server/scripts/start-prod.js. Tested locally in production mode.
+              - STILL TO DO (you): MongoDB Atlas cluster + Render account, then
+                New -> Blueprint -> this repo -> paste MONGODB_URI
+[~] Step 8.2  README.md written (features, diagram, fair split, parser, group
+              mode, API, tests, deploy, limitations)
+              - STILL TO DO (you): record a demo GIF -> docs/demo.gif
+[x] Step 8.3  Interview prep: docs/INTERVIEW_NOTES.md
               - Why paise and integers instead of floats
               - The largest remainder rounding method
               - Proportional versus equal tax and tip, and why
@@ -316,8 +373,12 @@ PHASE 8: DEPLOY AND SHOWCASE
                 desktop
 
 ---------------------------------------------------------------------
-PHASES 1, 2 AND 3 DONE. NEXT STEP: Phase 4, Step 4.1 (image upload)
-(Before that, YOU check the whole app in a browser.)
-STILL TO DO FROM PHASE 0 (you): update Node to 20 or newer, git init,
-add receipt photos to samples/
+ALL CODING PHASES DONE (1-8).  Tests: server 115 + OCR 6, client 45.
+
+LEFT FOR YOU (needs your accounts or your photos):
+  1. git init + push to GitHub (README + .gitignore are ready)
+  2. Real receipt photos in samples/ -> npm run ocr:compare --prefix server
+     -> fix any misreads by adding fixtures (see samples/README.txt)
+  3. Deploy: MongoDB Atlas + Render Blueprint (render.yaml)
+  4. Demo GIF -> docs/demo.gif, then put the live link in the README
 ---------------------------------------------------------------------

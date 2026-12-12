@@ -1,0 +1,5 @@
+{
+  "require": ["test/setup.js"],
+  "spec": ["test/ocr/*.test.js"],
+  "timeout": 120000
+}

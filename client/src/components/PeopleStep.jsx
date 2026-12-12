@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ShareGroupCard } from './ShareGroupCard.jsx';
 
 /** Step 3.3: add the people at the table, and say who paid. */
 export function PeopleStep({ bill, dispatch }) {
@@ -14,6 +15,8 @@ export function PeopleStep({ bill, dispatch }) {
 
   return (
     <>
+      <ShareGroupCard bill={bill} />
+
       <section className="card">
         <h2>Who was there?</h2>
         <form className="add-person" onSubmit={add}>

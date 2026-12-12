@@ -1,0 +1,20 @@
+# Render "Blueprint": deploys the whole app as ONE web service.
+# On render.com: New -> Blueprint -> pick this repo. It will ask for
+# MONGODB_URI (use a free MongoDB Atlas cluster: the mongodb+srv://... string).
+services:
+  - type: web
+    name: bill-splitter
+    runtime: node
+    plan: free
+    buildCommand: npm run install:all && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: MONGODB_URI
+        sync: false # you paste it in the Render dashboard; never commit it

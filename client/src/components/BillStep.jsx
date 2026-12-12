@@ -1,4 +1,5 @@
 import { MoneyInput } from './MoneyInput.jsx';
+import { ScanCard } from './ScanCard.jsx';
 import { CHARGE_PRESETS, billSums } from '../lib/billReducer.js';
 import { formatRupees } from '../lib/money.js';
 
@@ -15,8 +16,16 @@ export function BillStep({ bill, dispatch }) {
   const printed = bill.totalPaise;
   const diff = printed === null ? null : printed - sums.total;
 
+  const hasTip = bill.charges.some((c) => c.type === 'tip');
+  const tipMode = bill.options?.tipMode ?? 'proportional';
+
   return (
     <>
+      <ScanCard
+        hasItems={bill.items.length > 0}
+        onImport={(receipt) => dispatch({ type: 'import-receipt', receipt })}
+      />
+
       <section className="card">
         <label className="field">
           <span>Restaurant / place</span>
@@ -126,6 +135,32 @@ export function BillStep({ bill, dispatch }) {
             </button>
           ))}
         </div>
+        <p className="hint">
+          Tax, service charge and discounts are shared in proportion to what each person ordered.
+        </p>
+        {hasTip && (
+          <fieldset className="radio-group">
+            <legend>Split the tip</legend>
+            <label>
+              <input
+                type="radio"
+                name="tipMode"
+                checked={tipMode === 'proportional'}
+                onChange={() => dispatch({ type: 'set-option', key: 'tipMode', value: 'proportional' })}
+              />
+              By what each person ordered
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="tipMode"
+                checked={tipMode === 'equal'}
+                onChange={() => dispatch({ type: 'set-option', key: 'tipMode', value: 'equal' })}
+              />
+              Equally
+            </label>
+          </fieldset>
+        )}
       </section>
 
       <section className="card">

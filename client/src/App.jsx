@@ -1,19 +1,25 @@
-import { useReducer, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { Stepper } from './components/Stepper.jsx';
 import { STEPS } from './lib/steps.js';
 import { BillStep } from './components/BillStep.jsx';
 import { PeopleStep } from './components/PeopleStep.jsx';
 import { ClaimStep } from './components/ClaimStep.jsx';
 import { ResultsStep } from './components/ResultsStep.jsx';
-import { billReducer, initialBill, stepErrors } from './lib/billReducer.js';
+import { billReducer, initialBill, stepErrors, loadDraft, saveDraft, clearDraft } from './lib/billReducer.js';
 import { sampleBill } from './lib/sampleBill.js';
 
 const NEXT_LABEL = { bill: 'Next: people', people: 'Next: claim items', claim: 'Split the bill' };
 
+// read the saved draft once, when the page loads
+const draft = loadDraft();
+
 export default function App() {
-  const [bill, dispatch] = useReducer(billReducer, initialBill);
-  const [step, setStep] = useState('bill');
+  const [bill, dispatch] = useReducer(billReducer, draft?.bill ?? initialBill);
+  const [step, setStep] = useState(STEPS.some((s) => s.key === draft?.step) ? draft.step : 'bill');
   const [showErrors, setShowErrors] = useState(false);
+
+  // save every change, so a refresh / closed tab / phone call doesn't lose the bill
+  useEffect(() => saveDraft(bill, step), [bill, step]);
 
   const index = STEPS.findIndex((s) => s.key === step);
   const errors = stepErrors(step, bill);
@@ -34,6 +40,7 @@ export default function App() {
 
   function startOver() {
     if (bill.items.length > 0 && !window.confirm('Clear this bill and start over?')) return;
+    clearDraft();
     dispatch({ type: 'reset' });
     go('bill');
   }

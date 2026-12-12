@@ -14,6 +14,7 @@ export const initialBill = {
   charges: [],
   totalPaise: null, // total printed on the receipt (optional, used for checking)
   payee: { upiId: '', personId: '', name: '' },
+  options: { tipMode: 'proportional' }, // or 'equal'
 };
 
 export const CHARGE_PRESETS = [
@@ -31,6 +32,27 @@ export function billReducer(state, action) {
 
     case 'set-payee':
       return { ...state, payee: { ...state.payee, ...action.patch } };
+
+    case 'set-option':
+      return { ...state, options: { ...initialBill.options, ...state.options, [action.key]: action.value } };
+
+    // ---- a scanned receipt replaces the items, charges and total ----
+    case 'import-receipt': {
+      const r = action.receipt;
+      return {
+        ...state,
+        merchant: r.merchant || state.merchant,
+        items: r.items.map((it) => ({
+          id: newId('i'),
+          name: it.name,
+          qty: it.qty ?? 1,
+          pricePaise: it.pricePaise,
+          claimedBy: [],
+        })),
+        charges: r.charges.map((c) => ({ id: newId('c'), type: c.type, label: c.label ?? '', amountPaise: c.amountPaise })),
+        totalPaise: r.totalPaise ?? null,
+      };
+    }
 
     // ---- items ----
     case 'add-item':
@@ -99,7 +121,7 @@ export function billReducer(state, action) {
       return { ...state, items: mapById(state.items, action.itemId, { claimedBy: [] }) };
 
     case 'load':
-      return structuredClone(action.bill);
+      return { ...structuredClone(initialBill), ...structuredClone(action.bill) };
     case 'reset':
       return structuredClone(initialBill);
 
@@ -155,5 +177,40 @@ export function toApiBill(bill) {
     charges: bill.charges.map((c) => ({ ...c, label: c.label.trim() || undefined })),
     totalPaise: bill.totalPaise ?? undefined,
     payee,
+    options: { tipMode: bill.options?.tipMode ?? 'proportional' },
   };
+}
+
+// ---- draft saving (Phase 6.3): a refresh or closed tab doesn't lose the bill ----
+
+const DRAFT_KEY = 'billsplit:draft';
+
+export function loadDraft() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    if (!saved?.bill || !Array.isArray(saved.bill.items)) return null;
+    return { bill: billReducer(initialBill, { type: 'load', bill: saved.bill }), step: saved.step };
+  } catch {
+    return null; // nothing saved, broken JSON, or storage blocked
+  }
+}
+
+export function saveDraft(bill, step) {
+  try {
+    if (bill.items.length === 0 && bill.people.length === 0 && !bill.merchant) {
+      localStorage.removeItem(DRAFT_KEY);
+    } else {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ bill, step }));
+    }
+  } catch {
+    /* storage full or blocked: the app still works, it just won't remember */
+  }
+}
+
+export function clearDraft() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* ignore */
+  }
 }

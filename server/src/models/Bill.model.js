@@ -23,6 +23,10 @@ const personSchema = new mongoose.Schema(
   {
     id: { type: String, required: true },
     name: { type: String, required: true, trim: true, maxlength: 50 },
+    // Group mode: how much this person has paid so far (or has settled at).
+    // We store the AMOUNT, not just "paid yes/no", so if their share
+    // changes later we can show "pay Rs 20 more" or "you get Rs 59 back".
+    paidPaise: { ...paise, required: false, default: 0 },
   },
   { _id: false }
 );
@@ -48,13 +52,35 @@ const chargeSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const maxLength = (n, what) => ({
+  validator: (arr) => arr.length <= n,
+  message: `A bill can have at most ${n} ${what}`,
+});
+
+export const LIMITS = Object.freeze({ people: 50, items: 200, charges: 20 });
+
 const billSchema = new mongoose.Schema(
   {
+    // ---- group mode (shared link) ----
+    // shareId is the random part of the link (/b/<shareId>). It's long and
+    // random, so nobody can guess another group's link.
+    shareId: { type: String, unique: true, sparse: true },
+    // Only a HASH of the creator's admin token is stored. If the database
+    // ever leaked, the real tokens would still be secret.
+    adminTokenHash: { type: String, select: false },
+    locked: { type: Boolean, default: false }, // when locked, claims can't change
+    // Shared bills are deleted automatically after a while (MongoDB TTL index):
+    // nobody needs a dinner bill forever, and it keeps personal data short-lived.
+    expiresAt: { type: Date, index: { expires: 0 } },
+
     merchant: { type: String, trim: true, maxlength: 100 },
     date: { type: String }, // ISO date as printed, e.g. "2026-12-11"
-    people: { type: [personSchema], default: [] },
-    items: { type: [itemSchema], default: [] },
-    charges: { type: [chargeSchema], default: [] },
+    people: { type: [personSchema], default: [], validate: maxLength(LIMITS.people, 'people') },
+    items: { type: [itemSchema], default: [], validate: maxLength(LIMITS.items, 'items') },
+    charges: { type: [chargeSchema], default: [], validate: maxLength(LIMITS.charges, 'charges') },
+    options: {
+      tipMode: { type: String, enum: ['proportional', 'equal'], default: 'proportional' },
+    },
     totalPaise: { ...paise, required: false }, // printed total, used for checking
     payee: {
       name: { type: String, trim: true },

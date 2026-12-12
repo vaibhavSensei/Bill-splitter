@@ -14,6 +14,11 @@ export function errorHandler(err, req, res, next) {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large' });
   }
+  if (err.name === 'ValidationError') {
+    // Mongoose schema checks: show the first problem
+    const first = Object.values(err.errors ?? {})[0];
+    return res.status(400).json({ error: first?.message ?? 'Invalid data' });
+  }
   if (err.status >= 400 && err.status < 500) {
     return res.status(err.status).json({ error: err.message });
   }

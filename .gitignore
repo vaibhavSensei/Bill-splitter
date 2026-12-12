@@ -13,6 +13,16 @@ build/
 # Uploaded receipt images (server)
 uploads/
 
+# OCR language data (downloaded automatically on first scan)
+.cache/
+*.traineddata
+
+# Real receipt photos can contain personal info (names, phone, card digits):
+# keep them out of git. Generated test receipts in samples/synthetic/ are fine.
+samples/*
+!samples/README.txt
+!samples/synthetic/
+
 # Logs
 *.log
 npm-debug.log*

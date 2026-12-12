@@ -1,5 +1,14 @@
-import { describe, it, expect } from 'vitest';
-import { billReducer, initialBill, stepErrors, toApiBill, billSums } from './billReducer.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  billReducer,
+  initialBill,
+  stepErrors,
+  toApiBill,
+  billSums,
+  loadDraft,
+  saveDraft,
+  clearDraft,
+} from './billReducer.js';
 import { sampleBill } from './sampleBill.js';
 
 const run = (state, ...actions) => actions.reduce(billReducer, state);
@@ -52,6 +61,70 @@ describe('billReducer', () => {
     const s = run(initialBill, { type: 'load', bill: sampleBill });
     s.items[0].name = 'changed';
     expect(sampleBill.items[0].name).toBe('Paneer Butter Masala');
+  });
+});
+
+describe('scanned receipts & settings', () => {
+  const scanned = {
+    merchant: 'Chai Point',
+    items: [{ id: 'i1', name: 'Masala Chai', qty: 3, pricePaise: 13500, claimedBy: [] }],
+    charges: [{ id: 'c1', type: 'tax', label: 'GST 5%', amountPaise: 675 }],
+    totalPaise: 14175,
+  };
+
+  it('import-receipt replaces items, charges and total but keeps people and payer', () => {
+    const s = run(sample(), { type: 'import-receipt', receipt: scanned });
+    expect(s.merchant).toBe('Chai Point');
+    expect(s.items.map((i) => [i.name, i.qty, i.pricePaise, i.claimedBy])).toEqual([['Masala Chai', 3, 13500, []]]);
+    expect(s.charges.map((c) => [c.type, c.amountPaise])).toEqual([['tax', 675]]);
+    expect(s.totalPaise).toBe(14175);
+    expect(s.people).toHaveLength(3);
+    expect(s.payee.personId).toBe('p1');
+  });
+
+  it('import-receipt keeps the typed merchant if the receipt has none', () => {
+    const s = run({ ...initialBill, merchant: 'Home' }, { type: 'import-receipt', receipt: { ...scanned, merchant: undefined } });
+    expect(s.merchant).toBe('Home');
+  });
+
+  it('tip mode is saved and sent to the server', () => {
+    const s = run(sample(), { type: 'set-option', key: 'tipMode', value: 'equal' });
+    expect(toApiBill(s).options).toEqual({ tipMode: 'equal' });
+    expect(toApiBill(sample()).options).toEqual({ tipMode: 'proportional' }); // default
+  });
+});
+
+describe('draft saving', () => {
+  beforeEach(() => {
+    const store = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+  });
+
+  it('saves and restores the bill and the step', () => {
+    saveDraft(sample(), 'claim');
+    const d = loadDraft();
+    expect(d.step).toBe('claim');
+    expect(d.bill.items).toHaveLength(5);
+    expect(d.bill.options.tipMode).toBe('proportional'); // filled in for old drafts
+  });
+
+  it('does not keep an empty bill, and clearDraft forgets it', () => {
+    saveDraft(initialBill, 'bill');
+    expect(loadDraft()).toBeNull();
+    saveDraft(sample(), 'people');
+    clearDraft();
+    expect(loadDraft()).toBeNull();
+  });
+
+  it('ignores broken saved data', () => {
+    localStorage.setItem('billsplit:draft', '{not json');
+    expect(loadDraft()).toBeNull();
+    localStorage.setItem('billsplit:draft', JSON.stringify({ bill: { items: 'nope' } }));
+    expect(loadDraft()).toBeNull();
   });
 });
 
