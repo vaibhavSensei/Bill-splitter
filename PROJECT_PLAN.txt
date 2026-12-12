@@ -1,0 +1,323 @@
+=====================================================================
+  BILL SPLITTER: READS THE RECEIPT, SPLITS IT FAIRLY, PAYS VIA UPI
+  Step-by-step build plan
+=====================================================================
+
+THE PROBLEM
+  With Splitwise, someone has to type in every item by hand.
+
+THE IDEA
+  1. Take a photo of the receipt.
+  2. OCR reads the items and prices.
+  3. Each person taps the items they had (shared items are allowed).
+  4. Tax, service charge and tip are split fairly.
+  5. The app makes a UPI payment link and QR code for each person.
+
+INTERVIEW TALKING POINTS
+  - OCR, plus parsing messy and noisy receipts
+  - Splitting tax and tip fairly (proportional split, rounding to the paisa)
+  - UPI deep links (upi://pay?...) and QR codes
+  - Optional: a shared link so friends claim items from their own phones
+
+---------------------------------------------------------------------
+TECH STACK
+---------------------------------------------------------------------
+  Frontend : React + Vite (JavaScript), plain CSS or Tailwind
+  Backend  : Node.js + Express
+  OCR      : Tesseract.js (free and runs on our own machine; it works on
+             Node or in the browser). Google ML Kit is for native mobile
+             apps, so we skip it for a web app. Google Cloud Vision is a
+             possible later upgrade.
+  Image    : sharp (Node), to clean up the image before OCR
+  QR       : "qrcode" npm package
+  Realtime : Socket.io (only in Phase 7)
+  Database : MongoDB (local, 127.0.0.1:27017) + Mongoose 9
+  Tests    : Mocha 12 (backend) and Vitest (frontend)
+  Node     : 20.19 or newer for BOTH server and client (24 LTS recommended)
+
+FOLDER LAYOUT (we build it up over time)
+  Bill-splitter/
+    PROJECT_PLAN.txt
+    client/        <- React app
+    server/        <- Node + Express API
+    samples/       <- photos of real receipts for testing
+
+---------------------------------------------------------------------
+HOW WE WORK
+---------------------------------------------------------------------
+  - One small step at a time. Each step ends with something we can run
+    and see working.
+  - We don't start the next step until the current one passes its
+    "DONE WHEN" check.
+  - Once we use git, we commit after every step.
+  - Tick the box [ ] -> [x] when a step is finished.
+
+=====================================================================
+PHASE 0: SETUP
+=====================================================================
+[ ] Step 0.1  Check the tools
+      - Install Node.js LTS (v20 or newer) and check: node -v, npm -v
+      - Install Git and run: git init   (YOU do this yourself)
+      - Add a .gitignore (node_modules, .env, uploads/)   [x] done
+      - Node must be v20 or newer. Node 24.18.1 is already installed with
+        nvm; switch to it in an ADMIN terminal: nvm use 24.18.1
+      DONE WHEN: node -v prints v20 or newer and the repo exists.
+
+[ ] Step 0.2  Collect sample receipts
+      - Put 5 to 10 real receipt photos in samples/: a restaurant with
+        GST, a cafe, a crumpled one, a dim one, one with a service charge.
+      - The samples/ folder and samples/README.txt checklist are ready.
+        Just add the photos.
+      DONE WHEN: we have test images that vary in quality.
+
+=====================================================================
+PHASE 1: THE CORE SPLIT LOGIC (no OCR, no UI yet)
+  We build the "brain" first, as pure functions with tests.
+=====================================================================
+[x] Step 1.1  Create the server project
+      - server/: npm init, install express, set up a basic folder layout
+      DONE WHEN: "npm start" runs and GET /health returns { ok: true }.
+
+[x] Step 1.2  Design the data model (on paper first, then in code)
+      Bill   { id, merchant, date, items[], people[], charges[],
+               totalPaise, payee { name, upiId } }
+      Item   { id, name, qty, pricePaise (line total), claimedBy: [personId] }
+      Charge { id, type: tax|service|tip|discount, label, amountPaise }
+      Person { id, name }
+      - All money is in PAISE (whole numbers). Charges are a list, so CGST
+        and SGST stay as separate lines, just as the receipt prints them.
+      - See server/src/models/bill.js and server/data/sample-bill.json
+      DONE WHEN: a sample bill JSON file exists in server/data/.
+
+[x] Step 1.2b Connect MongoDB
+      - server/src/config/db.js        connect / disconnect / status
+      - server/src/models/Bill.model.js Mongoose schema (people, items
+        and charges stored inside the bill; checks for whole paise, valid
+        charge types and a valid UPI ID)
+      - server/.env (MONGODB_URI), with .env.example as the template
+      - npm run seed  -> puts sample-bill.json into the database
+      - GET /health now shows the database status
+      DONE WHEN: /health returns { ok: true, db: "connected" }.
+
+[x] Step 1.3  Write the split function: splitBill(bill)
+      -> server/src/split/allocate.js   (largest remainder rounding)
+      -> server/src/split/splitBill.js  (fairness rules + checks)
+      -> Each item and each charge is split on its own, so every line
+         adds up to the paisa. When there's a tie for the extra paisa, it
+         goes to a different person each time.
+      Rules:
+        a) Item price -> divided equally among everyone who claimed it.
+        b) Each person's subtotal = the sum of their item shares.
+        c) Tax, service charge, tip and discount -> split IN PROPORTION
+           to each subtotal (whoever ate more pays more tax).
+           (Option: tip split equally. Make it a setting.)
+        d) Work in PAISE (whole numbers), never floating-point rupees.
+        e) Rounding: use the "largest remainder" method so the shares
+           add up EXACTLY to the bill total.
+        f) An unclaimed item -> warning, or split it among everyone.
+      DONE WHEN: the function returns a per-person breakdown.
+
+[x] Step 1.4  Unit tests for the split   (npm test, Mocha: 35 passing)
+      -> Includes random tests: 1000 random splits + 500 random bills,
+         checking that every total adds up exactly.
+      - Equal split, a shared item, one person with nothing, rounding
+        edge cases (e.g. Rs 100 among 3 people), zero tax, a discount.
+      DONE WHEN: all tests pass and the totals always match.
+
+=====================================================================
+PHASE 2: UPI PAYMENT LINKS
+=====================================================================
+[x] Step 2.1  UPI link builder: buildUpiLink({ upiId, name, amount, note })
+      -> server/src/upi/upiLink.js. The code and tests are done, and it
+         was checked on a phone.
+      Format:
+        upi://pay?pa=<upiId>&pn=<name>&am=<amount>&cu=INR&tn=<note>
+      - Encode every value for a URL (encodeURIComponent)
+      - Amount with exactly 2 decimals, e.g. 245.50
+      - Check that the UPI ID looks like name@bank
+      DONE WHEN: tests pass and the link opens GPay, PhonePe or Paytm
+      when tapped on a phone.
+
+[x] Step 2.2  QR code for each person
+      -> server/src/upi/qrCode.js. The code and tests are done, and it
+         was checked on a phone (npm run qr -- yourid@bank).
+      - Turn the same UPI link into a QR code (qrcode package)
+      - Why: upi:// links don't open on a laptop, so friends scan the QR
+        with their phone instead.
+      DONE WHEN: scanning the QR opens a UPI app with the amount filled in.
+
+[x] Step 2.3  API endpoint   (server/src/routes/split.routes.js)
+      -> Body: { bill, options }. Each person gets payment.status:
+         pay | payee | nothing-to-pay | no-upi-id
+      -> bill.payee.personId = whoever paid the bill; they get no link
+      -> Errors come back as JSON (400 / 404 / 500), via
+         middleware/errorHandler.js
+      -> npm test: 62 passing
+      POST /api/split  -> takes a bill JSON, returns a per-person
+                          breakdown, UPI links and QR codes (data URLs)
+      DONE WHEN: we can call it from Postman or curl and get correct
+      results.
+
+=====================================================================
+PHASE 3: BASIC FRONTEND (manual entry first)
+  We get the UI working with typed-in items BEFORE adding OCR.
+=====================================================================
+  HOW TO RUN (2 terminals):
+    cd server && npm start        -> API on http://localhost:4000
+    cd client && npm run dev      -> app on http://localhost:5173
+  Vite sends /api calls to :4000 (see client/vite.config.js), so there's
+  no CORS setup.
+  "Load sample" (top right) fills in the sample bill for quick testing.
+
+[x] Step 3.1  Create the React app
+      - client/: Vite 8 + React 19, plain CSS (src/index.css), mobile-first
+      - App.jsx = step bar (Bill -> People -> Claim -> Pay) + bottom nav
+      - All bill state lives in ONE reducer: src/lib/billReducer.js
+        (same shape as the server's bill, so sending it is easy)
+      DONE WHEN: "npm run dev" shows the home page.
+
+[x] Step 3.2  Screen: enter the bill   (components/BillStep.jsx)
+      - Add, edit and delete items (name, qty, price)
+      - Fields for tax, service charge, tip and discount
+        (quick-add buttons: CGST, SGST, Service charge, Tip, Discount)
+      - Printed receipt total, with a live "matches / off by Rs X" check
+      - Payer's UPI ID (who the payer is gets picked on the People step)
+      - MoneyInput: you type rupees, the app stores paise
+      DONE WHEN: we can type in a whole bill.
+
+[x] Step 3.3  Screen: add people   (components/PeopleStep.jsx)
+      - Add names (chips), remove them; duplicate names are blocked
+      - "Who paid the bill?" -> payee.personId (or "Someone else" + name)
+      DONE WHEN: the people list is saved in state.
+
+[x] Step 3.4  Screen: claim items   (components/ClaimStep.jsx)
+      - "Everyone" and "Clear" buttons on each item; each person chip shows
+        how many items they've claimed
+      - Pick a person, then tap the items they had
+      - An item can have several people (shared)
+      - Show which items are still unclaimed
+      DONE WHEN: every item can be assigned to people.
+
+[x] Step 3.5  Screen: results   (components/ResultsStep.jsx)
+      - Also: a "Share on WhatsApp" button, a breakdown per person,
+        warnings from the server, and a "Try again" button if the
+        server can't be reached
+      - Tests: client "npm test" (Vitest) 32 passing; server 62 passing
+      - Call POST /api/split
+      - Show each person's items, their share of tax and tip, and the
+        total
+      - Show a "Pay via UPI" button and the QR code for each person
+      - A "Copy message" button, e.g.
+        "Rahul, your share is Rs 245.50. Pay here: <link>"
+      DONE WHEN: the whole manual flow works from start to finish.
+
+=====================================================================
+PHASE 4: OCR - READING THE RECEIPT
+=====================================================================
+[ ] Step 4.1  Image upload
+      - Frontend: a "Scan receipt" button (camera on a phone, file
+        picker on a laptop)
+        <input type="file" accept="image/*" capture="environment">
+      - Backend: POST /api/receipt/upload using multer, with a size
+        limit
+      DONE WHEN: the server receives and saves the image.
+
+[ ] Step 4.2  Raw OCR
+      - Run Tesseract.js on the image and return the raw text
+      - Show the raw text on screen (to help us debug)
+      DONE WHEN: we can see the text from our sample receipts.
+
+[ ] Step 4.3  Clean up the image before OCR (big accuracy boost)
+      - With sharp: grayscale, resize, sharpen, raise contrast,
+        threshold
+      - Compare the OCR results before and after on the samples/ images
+      DONE WHEN: OCR on blurry or dim receipts is clearly better.
+
+=====================================================================
+PHASE 5: PARSING MESSY RECEIPTS (the hardest part, the interview star)
+=====================================================================
+[ ] Step 5.1  Split the text into lines and sort each one
+      Line types: ITEM, SUBTOTAL, TAX (CGST/SGST/GST/VAT), SERVICE
+      CHARGE, DISCOUNT, TOTAL, IGNORE (address, GSTIN, phone, date,
+      "Thank you")
+      DONE WHEN: each line gets a label.
+
+[ ] Step 5.2  Pull out item lines
+      - Regex for "name ... qty ... price" patterns
+      - Handle: prices with no decimals, Rs and the rupee sign, commas
+        (1,250.00), "2 x 120", prices that end up on the next line
+      - Fix common OCR mix-ups in numbers (O->0, l->1, S->5, B->8)
+      DONE WHEN: items are pulled out of most of our sample receipts.
+
+[ ] Step 5.3  Pull out tax, service charge, discount and total
+      - CGST + SGST added together, percentage or fixed amount
+      DONE WHEN: these fields fill in automatically.
+
+[ ] Step 5.4  Check that the numbers add up
+      - Does the sum of the items plus taxes equal the printed total?
+      - If not -> show a warning, "Totals don't match, please check the
+        items" and highlight the lines that look wrong
+      DONE WHEN: mistakes get flagged instead of silently giving wrong
+      amounts.
+
+[ ] Step 5.5  Review screen
+      - The parsed items go into the editable bill screen from Step 3.2
+      - The user fixes any mistakes, then goes on to the claim screen
+      DONE WHEN: photo -> parsed items -> edit -> claim -> pay works
+      from start to finish.
+
+[ ] Step 5.6  Parser tests
+      - Save the OCR text from each sample as a fixture and test the
+        parser against the expected items
+      DONE WHEN: the tests show the parser's accuracy on our samples.
+
+=====================================================================
+PHASE 6: POLISH
+=====================================================================
+[ ] Step 6.1  Loading states, error messages, empty states
+[ ] Step 6.2  Mobile layout (most people will use a phone)
+[ ] Step 6.3  Save the bill in localStorage so a refresh doesn't lose it
+[ ] Step 6.4  Settings: tip split equally or in proportion; unclaimed
+              items split among everyone or flagged
+[ ] Step 6.5  Input checks on the server (e.g. zod), security basics
+              (file type and size limits, deleting uploads afterwards)
+
+=====================================================================
+PHASE 7: THE "GROUP CHAT" PART (stretch goal)
+=====================================================================
+[ ] Step 7.1  Shareable bill link
+      - The bill is already saved in MongoDB; give it a short share ID
+      - Share it, e.g. /bill/abc123, to the WhatsApp group
+[ ] Step 7.2  Friends claim their own items
+      - Each friend opens the link, picks their name and taps their
+        items
+      - Live updates with Socket.io so everyone sees the claims
+[ ] Step 7.3  Track payments
+      - Each person marks "Paid"; the payer sees who still owes money
+[ ] Step 7.4  (Optional) Paste the group chat text
+      - e.g. "I had the paneer and 2 cokes" -> match it to items
+        (fuzzy text matching, or an LLM later)
+
+=====================================================================
+PHASE 8: DEPLOY AND SHOWCASE
+=====================================================================
+[ ] Step 8.1  Deploy the frontend (Vercel or Netlify) and the backend
+              (Render or Railway)
+[ ] Step 8.2  README: the problem, a demo GIF, an architecture diagram,
+              how the fair split works, how the parser works, known
+              limits
+[ ] Step 8.3  Interview prep: be ready to explain
+              - Why paise and integers instead of floats
+              - The largest remainder rounding method
+              - Proportional versus equal tax and tip, and why
+              - How the parser deals with OCR mistakes, and the totals
+                check
+              - The UPI deep link format and why we use QR codes on
+                desktop
+
+---------------------------------------------------------------------
+PHASES 1, 2 AND 3 DONE. NEXT STEP: Phase 4, Step 4.1 (image upload)
+(Before that, YOU check the whole app in a browser.)
+STILL TO DO FROM PHASE 0 (you): update Node to 20 or newer, git init,
+add receipt photos to samples/
+---------------------------------------------------------------------
